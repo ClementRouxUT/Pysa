@@ -1,6 +1,6 @@
 /* pysa web — user interface. All calculations run in worker.js (Python/Pyodide). */
 "use strict";
-const VERSION = "1.0.1";
+const VERSION = "1.0.2";
 const NFLAG = 10;
 const COLORS = ["#2a6fdb", "#e0533b", "#2e9e5b", "#9b51e0", "#e8a33d", "#1aa3b8",
   "#c2417f", "#6b7a1e", "#8a5a2b", "#555555"];
@@ -134,6 +134,13 @@ const PY_FR = [
   [/Simulated annealing/g, "Recuit simulé"], [/Optimisation:/g, "Optimisation :"],
   [/Warning: the problem is \(nearly\) singular - some adjustables are not determined by the data or are strongly correlated\./g,
     "Attention : problème (quasi) singulier — certains ajustables ne sont pas déterminés par les données ou sont très corrélés."],
+  [/Warning: some a(?:d)?justables are not determined by the data:/g, "Attention : certains ajustables ne sont pas déterminés par les données :"],
+  [/: no effect on the observed variables/g, " : aucun effet sur les variables observées"],
+  [/ strongly correlated \(r = /g, " fortement corrélés (r = "], [/(\S+) and (\S+) fortement/g, "$1 et $2 fortement"],
+  [/only a combination of (.+) is determined/g, "seule une combinaison de $1 est déterminée"],
+  [/: relative error > 100 % \(poorly determined\)/g, " : erreur relative > 100 % (mal déterminé)"],
+  [/Remedy: fix \(f\) some of them, adjust a combination instead, or add data that separates their effects\./g,
+    "Remède : fixer (f) certains d'entre eux, ajuster une combinaison, ou ajouter des données qui séparent leurs effets."],
   [/model, line (\d+) in (\w+)\(\)/g, "modèle, ligne $1 dans $2()"], [/model, line/g, "modèle, ligne"],
   [/Starting values outside their bounds were moved onto the bounds/g, "Valeurs de départ hors bornes ramenées sur les bornes"],
 ];
