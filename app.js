@@ -1,6 +1,6 @@
 /* pysa web — user interface. All calculations run in worker.js (Python/Pyodide). */
 "use strict";
-const VERSION = "1.0.0";
+const VERSION = "1.0.1";
 const NFLAG = 10;
 const COLORS = ["#2a6fdb", "#e0533b", "#2e9e5b", "#9b51e0", "#e8a33d", "#1aa3b8",
   "#c2417f", "#6b7a1e", "#8a5a2b", "#555555"];
@@ -192,7 +192,7 @@ function loadState() {
 let worker = null, readyPromise = null, nextId = 1;
 const pending = new Map();
 function startWorker(restart) {
-  worker = new Worker("worker.js?v=" + VERSION);
+  worker = new Worker("worker.js?v=" + VERSION, { type: "module" });
   showLoader(t(restart ? "restarting" : "loading_python"));
   readyPromise = new Promise((resolve, reject) => {
     worker.onmessage = (e) => {
@@ -212,7 +212,7 @@ function startWorker(restart) {
     };
     worker.onerror = (e) => { showLoader(t("failed") + (e.message || "worker error"), true); };
   });
-  worker.postMessage({ init: true, version: VERSION });
+  worker.postMessage({ init: true, version: VERSION, base: new URL("./", location.href).href });
 }
 async function call(cmd, payload, onProgress) {
   await readyPromise;
