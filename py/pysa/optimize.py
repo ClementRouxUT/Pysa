@@ -362,22 +362,62 @@ def jacobian_errors(engine: Engine, theta, rel_step: float = 1e-5) -> dict:
         sens[j] = (float(r1 @ r1) - f0) / h * abs(theta[j])
     dof = max(n - m, 1)
     s2 = f0 / dof
-    JTJ = J.T @ J
-    try:
-        cov = np.linalg.inv(JTJ) * s2
-        singular = False
-    except np.linalg.LinAlgError:
-        cov = np.linalg.pinv(JTJ) * s2
-        singular = True
-    se = np.sqrt(np.abs(np.diag(cov)))
+    names = engine.names()
+    # Work with relative sensitivities d(res)/d(ln p) = J * |p|, so that the
+    # diagnosis does not depend on the units / magnitudes of the parameters.
+    scale = np.where(theta != 0, np.abs(theta), 1.0)
+    Jr = J * scale
+    colnorm = np.linalg.norm(Jr, axis=0)
+    no_effect = colnorm <= 1e-10 * max(colnorm.max(), 1e-300) if m else np.zeros(0, bool)
+    U, sv, Vt = np.linalg.svd(Jr, full_matrices=False) if m else (None, np.zeros(0), np.zeros((0, 0)))
+    tol = sv.max() * max(n, m) * 1e-13 if m and sv.max() > 0 else 0.0
+    inv_sv2 = np.where(sv > tol, 1.0 / np.where(sv > tol, sv, 1.0) ** 2, np.inf)
     with np.errstate(all="ignore"):
+        if np.all(np.isfinite(inv_sv2)):
+            cov_r = (Vt.T * inv_sv2) @ Vt * s2
+        else:                       # rank deficient: infinite variance along the null space
+            ok = np.isfinite(inv_sv2)
+            cov_r = (Vt[ok].T * inv_sv2[ok]) @ Vt[ok] * s2
+            null = Vt[~ok]
+            touched = (np.abs(null) > 1e-6).any(axis=0)
+            cov_r[touched, :] = np.nan
+            cov_r[:, touched] = np.nan
+            cov_r[touched, touched] = np.inf
+        cov = cov_r * np.outer(scale, scale)
+        se = np.sqrt(np.abs(np.diag(cov)))
+        se[no_effect] = np.inf
         corr = cov / np.outer(se, se)
+        np.fill_diagonal(corr, 1.0)
         rel = se / np.abs(theta)
-    cond = np.linalg.cond(JTJ) if m else 0.0
+        rel[(theta == 0) & ~np.isfinite(se)] = np.inf
+    cond = float(sv.max() / sv.min()) if m and sv.min() > 0 else np.inf
+    singular = bool(not np.isfinite(cond))
+    # ---- diagnosis, in plain words
+    issues = []
+    for i in np.where(no_effect)[0]:
+        issues.append(f"{names[i]}: no effect on the observed variables")
+    pairs = []
+    for i in range(m):
+        for j in range(i + 1, m):
+            r = corr[i, j]
+            if np.isfinite(r) and abs(r) > 0.995 and not (no_effect[i] or no_effect[j]):
+                pairs.append((i, j, r))
+    for i, j, r in pairs:
+        issues.append(f"{names[i]} and {names[j]} strongly correlated (r = {r:.4f})")
+    # poorly determined combination: smallest singular direction
+    if m > 1 and np.isfinite(cond) and cond > 1e6 or (m > 1 and not np.isfinite(cond)
+                                                       and not no_effect.all()):
+        v = Vt[-1]
+        big = [names[i] for i in np.argsort(-np.abs(v)) if abs(v[i]) > 0.25 and not no_effect[i]]
+        if len(big) >= 2 and not (len(big) == 2 and pairs):
+            issues.append("only a combination of " + ", ".join(big) + " is determined")
+    for i in range(m):
+        if not no_effect[i] and (not np.isfinite(rel[i]) or rel[i] > 1.0):
+            issues.append(f"{names[i]}: relative error > 100 % (poorly determined)")
     return {"theta": theta, "se": se, "rel": rel, "corr": corr, "cov": cov,
             "sigma": float(np.sqrt(s2)), "f": f0, "n": n, "dof": dof,
-            "sensitivity": sens, "cond": float(cond), "singular": singular,
-            "names": engine.names()}
+            "sensitivity": sens, "cond": cond, "singular": singular,
+            "issues": issues, "names": names}
 
 
 def format_report(engine: Engine, res: FitResult, err: Optional[dict]) -> str:
@@ -395,7 +435,7 @@ def format_report(engine: Engine, res: FitResult, err: Optional[dict]) -> str:
                      f"{'Rel.':>9}{'Sensitivity':>14}")
         for i, nm in enumerate(err["names"]):
             rel = err["rel"][i]
-            rel_s = f"{100 * rel:7.2f}%" if np.isfinite(rel) else "    -   "
+            rel_s = (f"{100 * rel:7.2f}%" if rel < 100 else "  >1e4 %") if np.isfinite(rel) else "    ∞   "
             lines.append(f"{i:>3}  {nm:<16}{err['theta'][i]:>16.6e}{err['se'][i]:>14.4e}"
                          f"{rel_s:>9}{err['sensitivity'][i]:>14.4e}")
         m = len(err["names"])
@@ -406,8 +446,11 @@ def format_report(engine: Engine, res: FitResult, err: Optional[dict]) -> str:
             for i in range(m):
                 lines.append(f"{i:>4} " + "".join(
                     f"{err['corr'][i, j]:>8.3f}" for j in range(m)))
-        if err["singular"] or err["cond"] > 1e14:
+        if err.get("issues"):
             lines.append("")
-            lines.append("Warning: the problem is (nearly) singular - some adjustables "
-                         "are not determined by the data or are strongly correlated.")
+            lines.append("Warning: some adjustables are not determined by the data:")
+            for it in err["issues"]:
+                lines.append("  - " + it)
+            lines.append("Remedy: fix (f) some of them, adjust a combination instead, "
+                         "or add data that separates their effects.")
     return "\n".join(lines)
